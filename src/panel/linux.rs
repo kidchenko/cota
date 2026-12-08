@@ -304,113 +304,98 @@ fn draw_panel(cr: &cairo::Context, model: &PanelModel, dark: bool, scale: i32, c
     cr.set_line_width(1.0);
     let _ = cr.stroke();
 
-    // -- header: quiet chrome, not content --------------------------------
-    let f_head = font(12.0, false);
-    let head_ascent = ascent(cr, &f_head);
-    let mark_edge = MARK as f64;
-    let mark_top = l.header_baseline as f64 - head_ascent / 2.0 - mark_edge / 2.0;
-    draw_mark(cr, scale, left, mark_top);
-    let header_x = left + MARK as f64 + 9.0;
-    draw_text(
-        cr,
-        &model.header,
-        header_x,
-        l.header_baseline as f64,
-        right - header_x,
-        &f_head,
-        pal.tertiary,
-        Align::Left,
-    );
-
-    // -- status instead of limits -----------------------------------------
-    if let (Some(status), Some(baseline)) = (&model.status, l.status_baseline) {
-        draw_text(
-            cr,
-            status,
-            left,
-            baseline as f64,
-            right - left,
-            &font(13.0, false),
-            pal.secondary,
-            Align::Left,
-        );
-        return;
+    for &y in &l.rules {
+        rule(cr, left, right, y as f64, pal.rule);
     }
 
-    // -- hero: the limit nearest its ceiling ------------------------------
-    if let (Some(hero), Some(row)) = (&l.hero, model.hero()) {
-        let sev = severity_rgb(row.severity);
-        draw_text(
-            cr,
-            &format!("{:.0}%", row.percent),
-            left,
-            hero.baseline as f64,
-            right - left,
-            &font(HERO_NUM as f64, true),
-            sev,
-            Align::Left,
-        );
-        bar(
-            cr,
-            left,
-            right,
-            hero.bar_y as f64,
-            HERO_BAR_H as f64,
-            row.percent,
-            sev,
-            pal.track,
-        );
-        let fs = font(12.0, false);
-        sub_line(
-            cr,
-            row,
-            left,
-            right,
-            hero.sub_baseline as f64,
-            &fs,
-            &pal,
-            sev,
-        );
-    }
+    for (c, section) in l.cards.iter().zip(&model.sections) {
+        let header = c.header_baseline as f64;
 
-    // -- the rest, compact ------------------------------------------------
-    let mut rules = l.rules.iter();
-    if !l.rows.is_empty() {
-        if let Some(&y) = rules.next() {
-            rule(cr, left, right, y as f64, pal.rule);
+        // -- header: mark, harness, plan --------------------------------------
+        let f_head = font(13.0, true);
+        let head_ascent = ascent(cr, &f_head);
+        let mut x = left;
+        if let Some(brand) = section.brand {
+            let mark_edge = MARK as f64;
+            draw_mark(
+                cr,
+                brand,
+                scale,
+                left,
+                header - head_ascent / 2.0 - mark_edge / 2.0,
+            );
+            x = left + MARK as f64 + 9.0;
         }
-    }
-    for (box_, row) in l.rows.iter().zip(model.rest()) {
-        let sev = severity_rgb(row.severity);
         draw_text(
             cr,
-            &format!("{:.0}%", row.percent),
-            left,
-            box_.baseline as f64,
-            right - left,
-            &font(13.0, true),
+            &section.title,
+            x,
+            header,
+            right - x,
+            &f_head,
             pal.text,
-            Align::Right,
+            Align::Left,
         );
-        let fs = font(12.0, false);
-        sub_line(cr, row, left, right, box_.baseline as f64, &fs, &pal, sev);
-        bar(
-            cr,
-            left,
-            right,
-            box_.bar_y as f64,
-            ROW_BAR_H as f64,
-            row.percent,
-            sev,
-            pal.track,
-        );
+        x += text_width(cr, &section.title, &f_head);
+        if !section.detail.is_empty() {
+            draw_text(
+                cr,
+                &format!("  \u{00b7}  {}", section.detail),
+                x,
+                header,
+                (right - x).max(0.0),
+                &font(12.0, false),
+                pal.tertiary,
+                Align::Left,
+            );
+        }
+
+        // -- status instead of limits -------------------------------------
+        if let Some(baseline) = c.status_baseline {
+            let text = section.status.as_deref().unwrap_or("No limits reported.");
+            draw_text(
+                cr,
+                text,
+                left,
+                baseline as f64,
+                right - left,
+                &font(12.0, false),
+                pal.secondary,
+                Align::Left,
+            );
+            continue;
+        }
+
+        // -- every limit, the same row ----------------------------------------
+        for (box_, row) in c.rows.iter().zip(&section.rows) {
+            let sev = severity_rgb(row.severity);
+            draw_text(
+                cr,
+                &format!("{:.0}%", row.percent),
+                left,
+                box_.baseline as f64,
+                right - left,
+                &font(13.0, true),
+                pal.text,
+                Align::Right,
+            );
+            let fs = font(12.0, false);
+            sub_line(cr, row, left, right, box_.baseline as f64, &fs, &pal, sev);
+            bar(
+                cr,
+                left,
+                right,
+                box_.bar_y as f64,
+                ROW_BAR_H as f64,
+                row.percent,
+                sev,
+                pal.track,
+            );
+        }
     }
 
     // -- notes ------------------------------------------------------------
     if !l.notes.is_empty() {
-        if let Some(&y) = rules.next() {
-            rule(cr, left, right, y as f64, pal.rule);
-        }
         let accent = model
             .hero()
             .map(|h| severity_rgb(h.severity))
@@ -530,9 +515,12 @@ fn dot(cr: &cairo::Context, cx: f64, cy: f64, d: f64, rgb: Rgb) {
     let _ = cr.fill();
 }
 
-fn draw_mark(cr: &cairo::Context, scale: i32, x: f64, top: f64) {
+fn draw_mark(cr: &cairo::Context, brand: Brand, scale: i32, x: f64, top: f64) {
     let px = (MARK * scale.max(1)).max(8) as u32;
-    let rgba = icon::claude_mark(px);
+    let rgba = match brand {
+        Brand::Claude => icon::claude_mark(px),
+        Brand::Antigravity => icon::agy_mark(px),
+    };
     let Some(surface) = surface_from_rgba(&rgba, px, px) else {
         return;
     };

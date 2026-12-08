@@ -16,9 +16,10 @@
 use crate::burn::Share;
 use crate::config::Config;
 use crate::icon::{self, Face};
-use crate::panel::{Panel, PanelModel, PanelRow};
+use crate::panel::{Brand, Panel, PanelModel, PanelRow, PanelSection};
 use crate::poller::{Poller, Report, SharedConfig};
 use crate::state::Projection;
+use crate::usage::Source;
 use crate::{art, creds, notify, timefmt, util};
 use traykit::{autostart, theme};
 use traykit::{ldebug, lerror, linfo};
@@ -173,7 +174,7 @@ impl App {
             Event::UserEvent(UserEvent::OpenLog) => traykit::log::reveal(),
             Event::UserEvent(UserEvent::OpenConfig) => open_config(),
             // The browser does the comparing, so Cota itself stays off the
-            // network except for the one endpoint it exists to read.
+            // network except for the endpoints it exists to read.
             Event::UserEvent(UserEvent::CheckUpdates) => traykit::util::shell_open(concat!(
                 "https://josebarbosa.dev/cota/?v=",
                 env!("CARGO_PKG_VERSION")
@@ -230,46 +231,77 @@ impl App {
     /// Everything the panel needs, assembled on each report so that opening it
     /// is a paint and nothing else.
     fn build_panel(&self, report: &Report, paused: bool) -> PanelModel {
-        let header = self.header();
-
         if paused {
-            return PanelModel {
-                header,
-                status: Some("Polling is paused.".into()),
-                ..Default::default()
-            };
+            return PanelModel::message("Cota", "Polling is paused.".into());
         }
+
+        let claude = |rows: Vec<PanelRow>, status: Option<String>| PanelSection {
+            brand: Some(Brand::Claude),
+            title: "Claude Code".into(),
+            detail: self.plan_name(),
+            rows,
+            status,
+        };
 
         let snap = match &report.result {
             Ok(s) => s,
             Err(e) => {
                 return PanelModel {
-                    header,
-                    status: Some(format!("{e}")),
-                    ..Default::default()
+                    sections: vec![claude(Vec::new(), Some(format!("{e}")))],
+                    notes: Vec::new(),
                 }
             }
         };
 
         let now = snap.fetched_at;
-        let rows = snap
-            .limits
-            .iter()
-            .map(|l| PanelRow {
-                label: l.label.clone(),
-                percent: l.percent,
-                severity: l.severity,
-                resets: format!("resets {}", timefmt::until(l.resets_at, now)),
-                active: l.is_active,
-            })
-            .collect();
+        let rows_from = |source: Source| -> Vec<PanelRow> {
+            snap.limits
+                .iter()
+                .filter(|l| l.source == source)
+                .map(|l| PanelRow {
+                    // agy's labels carry an "agy " prefix so its toasts and
+                    // state keys cannot collide with Claude Code's; under the
+                    // Antigravity header it is just noise.
+                    label: l.label.strip_prefix("agy ").unwrap_or(&l.label).into(),
+                    percent: l.percent,
+                    severity: l.severity,
+                    resets: format!("resets {}", timefmt::until(l.resets_at, now)),
+                    active: l.is_active,
+                })
+                .collect()
+        };
 
+        // A tool gets a section when it has something to say: limits, or a
+        // reason it has none. Claude Code not being signed in at all, with
+        // agy alone on the panel, is not something to dwell on.
+        let mut sections = Vec::new();
+        let claude_rows = rows_from(Source::Claude);
+        if !claude_rows.is_empty() {
+            sections.push(claude(claude_rows, None));
+        }
+        let agy_rows = rows_from(Source::Agy);
+        if !agy_rows.is_empty() || snap.agy_error.is_some() {
+            sections.push(PanelSection {
+                brand: Some(Brand::Antigravity),
+                title: "Antigravity".into(),
+                detail: "agy".into(),
+                rows: agy_rows,
+                status: snap.agy_error.clone(),
+            });
+        }
+
+        // The projection follows the fullest limit on the whole panel, which
+        // can be either tool's, so it names the limit it is about.
         let mut notes = Vec::new();
+        let head = snap.headline().map(|h| h.label.as_str()).unwrap_or("");
         match report.projection {
-            Projection::Eta(secs) => {
-                notes.push(format!("At this rate: full in {}", timefmt::humanize(secs)))
+            Projection::Eta(secs) => notes.push(format!(
+                "At this rate: {head} fills in {}",
+                timefmt::humanize(secs)
+            )),
+            Projection::ResetsFirst => {
+                notes.push(format!("At this rate: {head} resets before it fills"))
             }
-            Projection::ResetsFirst => notes.push("At this rate: resets before it fills".into()),
             Projection::Idle | Projection::Warming => {}
         }
         if let Some(top) = self.shares.first() {
@@ -293,12 +325,7 @@ impl App {
             }
         }
 
-        PanelModel {
-            header,
-            rows,
-            notes,
-            status: None,
-        }
+        PanelModel { sections, notes }
     }
 
     fn toggle_panel(&mut self) {
@@ -316,20 +343,23 @@ impl App {
     }
 
     /// "Claude Max" / "Claude Pro" / plain "Claude" if the plan is unreadable.
-    /// Title-cased because the credentials file spells it `max`, and a menu
-    /// header that reads "Claude max" looks like a bug.
     fn header(&self) -> String {
-        match &self.plan {
-            Some(p) if !p.is_empty() => {
-                let mut c = p.chars();
-                let titled = c
-                    .next()
-                    .map(|f| f.to_uppercase().collect::<String>() + c.as_str())
-                    .unwrap_or_default();
-                format!("Claude {titled}")
-            }
-            _ => "Claude".into(),
+        match self.plan_name() {
+            p if p.is_empty() => "Claude".into(),
+            p => format!("Claude {p}"),
         }
+    }
+
+    /// "Max", "Pro", or empty if the plan is unreadable. Title-cased because
+    /// the credentials file spells it `max`, and "Claude max" looks like a bug.
+    fn plan_name(&self) -> String {
+        let Some(p) = self.plan.as_deref().filter(|p| !p.is_empty()) else {
+            return String::new();
+        };
+        let mut c = p.chars();
+        c.next()
+            .map(|f| f.to_uppercase().collect::<String>() + c.as_str())
+            .unwrap_or_default()
     }
 
     /// Toasts. Ordered so that at most one fires per poll, loudest first — a

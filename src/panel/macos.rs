@@ -345,105 +345,97 @@ fn draw_panel(model: &PanelModel, dark: bool, pixel_scale: f64) {
     bg.setLineWidth(1.0);
     bg.stroke();
 
-    // -- header: quiet chrome, not content --------------------------------
-    let f_head = sysfont(12.0, 0.0);
-    let ascent = f_head.ascender();
-    let mark_edge = MARK as f64;
-    let mark_top = l.header_baseline as f64 - ascent / 2.0 - mark_edge / 2.0;
-    draw_mark(pixel_scale, left, mark_top);
-    let header_x = left + MARK as f64 + 9.0;
-    draw_text(
-        &model.header,
-        header_x,
-        l.header_baseline as f64,
-        right - header_x,
-        &f_head,
-        pal.tertiary,
-        Align::Left,
-        true,
-    );
+    for &y in &l.rules {
+        rule(left, right, y as f64, pal.rule);
+    }
 
-    // -- status instead of limits -----------------------------------------
-    if let (Some(status), Some(baseline)) = (&model.status, l.status_baseline) {
-        let f = sysfont(13.0, 0.0);
+    for (c, section) in l.cards.iter().zip(&model.sections) {
+        let header = c.header_baseline as f64;
+
+        // -- header: mark, harness, plan --------------------------------------
+        let f_head = sysfont(13.0, 0.3);
+        let ascent = f_head.ascender();
+        let mut x = left;
+        if let Some(brand) = section.brand {
+            let mark_edge = MARK as f64;
+            draw_mark(
+                brand,
+                pixel_scale,
+                left,
+                header - ascent / 2.0 - mark_edge / 2.0,
+            );
+            x = left + MARK as f64 + 9.0;
+        }
         draw_text(
-            status,
-            left,
-            baseline as f64,
-            right - left,
-            &f,
-            pal.secondary,
+            &section.title,
+            x,
+            header,
+            right - x,
+            &f_head,
+            pal.text,
             Align::Left,
             true,
         );
-        return;
-    }
-
-    // -- hero: the limit nearest its ceiling ------------------------------
-    if let (Some(hero), Some(row)) = (&l.hero, model.hero()) {
-        let sev = severity_rgb(row.severity);
-        let f = sysfont(HERO_NUM as f64, 0.3);
-        draw_text(
-            &format!("{:.0}%", row.percent),
-            left,
-            hero.baseline as f64,
-            right - left,
-            &f,
-            sev,
-            Align::Left,
-            false,
-        );
-        bar(
-            left,
-            right,
-            hero.bar_y as f64,
-            HERO_BAR_H as f64,
-            row.percent,
-            sev,
-            pal.track,
-        );
-        let fs = sysfont(12.0, 0.0);
-        sub_line(row, left, right, hero.sub_baseline as f64, &fs, &pal, sev);
-    }
-
-    // -- the rest, compact ------------------------------------------------
-    let mut rules = l.rules.iter();
-    if !l.rows.is_empty() {
-        if let Some(&y) = rules.next() {
-            rule(left, right, y as f64, pal.rule);
+        x += text_width(&section.title, &f_head);
+        if !section.detail.is_empty() {
+            draw_text(
+                &format!("  \u{00b7}  {}", section.detail),
+                x,
+                header,
+                (right - x).max(0.0),
+                &sysfont(12.0, 0.0),
+                pal.tertiary,
+                Align::Left,
+                true,
+            );
         }
-    }
-    for (box_, row) in l.rows.iter().zip(model.rest()) {
-        let sev = severity_rgb(row.severity);
-        let f = sysfont(13.0, 0.3);
-        draw_text(
-            &format!("{:.0}%", row.percent),
-            left,
-            box_.baseline as f64,
-            right - left,
-            &f,
-            pal.text,
-            Align::Right,
-            false,
-        );
-        let fs = sysfont(12.0, 0.0);
-        sub_line(row, left, right, box_.baseline as f64, &fs, &pal, sev);
-        bar(
-            left,
-            right,
-            box_.bar_y as f64,
-            ROW_BAR_H as f64,
-            row.percent,
-            sev,
-            pal.track,
-        );
+
+        // -- status instead of limits -------------------------------------
+        if let Some(baseline) = c.status_baseline {
+            let text = section.status.as_deref().unwrap_or("No limits reported.");
+            draw_text(
+                text,
+                left,
+                baseline as f64,
+                right - left,
+                &sysfont(12.0, 0.0),
+                pal.secondary,
+                Align::Left,
+                true,
+            );
+            continue;
+        }
+
+        // -- every limit, the same row ----------------------------------------
+        for (box_, row) in c.rows.iter().zip(&section.rows) {
+            let sev = severity_rgb(row.severity);
+            let f = sysfont(13.0, 0.3);
+            draw_text(
+                &format!("{:.0}%", row.percent),
+                left,
+                box_.baseline as f64,
+                right - left,
+                &f,
+                pal.text,
+                Align::Right,
+                false,
+            );
+            let fs = sysfont(12.0, 0.0);
+            sub_line(row, left, right, box_.baseline as f64, &fs, &pal, sev);
+            bar(
+                left,
+                right,
+                box_.bar_y as f64,
+                ROW_BAR_H as f64,
+                row.percent,
+                sev,
+                pal.track,
+            );
+        }
     }
 
     // -- notes ------------------------------------------------------------
     if !l.notes.is_empty() {
-        if let Some(&y) = rules.next() {
-            rule(left, right, y as f64, pal.rule);
-        }
         let accent = model
             .hero()
             .map(|h| severity_rgb(h.severity))
@@ -567,9 +559,12 @@ fn fill_rounded(rect: NSRect, radius: f64, rgb: Rgb) {
     path.fill();
 }
 
-fn draw_mark(pixel_scale: f64, x: f64, top: f64) {
+fn draw_mark(brand: Brand, pixel_scale: f64, x: f64, top: f64) {
     let px = ((MARK as f64) * pixel_scale).round().max(8.0) as u32;
-    let rgba = icon::claude_mark(px);
+    let rgba = match brand {
+        Brand::Claude => icon::claude_mark(px),
+        Brand::Antigravity => icon::agy_mark(px),
+    };
     let Some(rep) = rep_from_rgba(&rgba, px, px) else {
         return;
     };

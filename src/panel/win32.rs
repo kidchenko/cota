@@ -71,8 +71,9 @@ fn severity_colour(s: Severity) -> COLORREF {
 struct PanelState {
     model: PanelModel,
     dark: bool,
-    /// The Claude mark, at the size the header draws it.
+    /// The Claude and Antigravity marks, at the size the headers draw them.
     mark: Vec<u8>,
+    agy_mark: Vec<u8>,
     mark_edge: u32,
     /// Set by `--preview-panel`. Suppresses dismiss-on-deactivate, because the
     /// point of the preview is to hold the panel on screen long enough to look
@@ -91,6 +92,7 @@ thread_local! {
         model: PanelModel::default(),
         dark: true,
         mark: Vec::new(),
+        agy_mark: Vec::new(),
         mark_edge: 0,
         pinned: false,
         hidden_at: None,
@@ -244,6 +246,7 @@ impl Panel {
                 let mut s = s.borrow_mut();
                 if s.mark_edge != mark_edge {
                     s.mark = icon::claude_mark(mark_edge);
+                    s.agy_mark = icon::agy_mark(mark_edge);
                     s.mark_edge = mark_edge;
                 }
                 s.dark = dark;
@@ -493,146 +496,115 @@ fn draw(hdc: HDC, rc: RECT) {
                 FrameRect(hdc, &rc, brush(p.border).0);
             }
 
-            // -- header: quiet chrome, not content ------------------------
-            let f = font(scale(12), 400);
-            let old = SelectObject(hdc, f.0.into());
-            let mut tm = TEXTMETRICW::default();
-            let _ = GetTextMetricsW(hdc, &mut tm);
-            if state.mark_edge > 0 && !state.mark.is_empty() {
-                // Centred on the header text's own cap height, so the mark and
-                // the words sit on one optical line at any DPI.
-                let cy = l.header_baseline - tm.tmAscent / 2;
-                blit_mark(
-                    hdc,
-                    &state.mark,
-                    state.mark_edge,
-                    left,
-                    cy - state.mark_edge as i32 / 2,
-                    p.bg,
-                );
-            }
-            SetTextColor(hdc, p.tertiary);
-            text_baseline(
-                hdc,
-                &model.header,
-                left + scale(MARK) + scale(9),
-                right,
-                l.header_baseline,
-                DT_LEFT,
-            );
-            SelectObject(hdc, old);
-
-            // -- status instead of limits ---------------------------------
-            if let (Some(status), Some(baseline)) = (&model.status, l.status_baseline) {
-                let f = font(scale(13), 400);
-                let old = SelectObject(hdc, f.0.into());
-                SetTextColor(hdc, p.secondary);
-                text_baseline(hdc, status, left, right, baseline, DT_LEFT);
-                SelectObject(hdc, old);
-                return;
+            for &y in &l.rules {
+                rule(hdc, left, right, y, p.rule);
             }
 
-            // -- hero: the limit nearest its ceiling ----------------------
-            if let (Some(hero), Some(row)) = (&l.hero, model.hero()) {
-                let colour = severity_colour(row.severity);
-
-                let f = font(scale(HERO_NUM), 600);
-                let old = SelectObject(hdc, f.0.into());
-                SetTextColor(hdc, colour);
-                text_baseline(
-                    hdc,
-                    &format!("{:.0}%", row.percent),
-                    left,
-                    right,
-                    hero.baseline,
-                    DT_LEFT,
-                );
-                SelectObject(hdc, old);
-
-                bar(
-                    hdc,
-                    left,
-                    right,
-                    hero.bar_y,
-                    scale(HERO_BAR_H),
-                    row.percent,
-                    colour,
-                    p.track,
-                );
-
-                let f = font(scale(12), 400);
-                let old = SelectObject(hdc, f.0.into());
-                sub_line(
-                    hdc,
-                    &p,
-                    row,
-                    left,
-                    right,
-                    hero.sub_baseline,
-                    scale(7),
-                    scale(DOT),
-                    scale(1),
-                    colour,
-                );
-                SelectObject(hdc, old);
-            }
-
-            // -- the rest, compact ----------------------------------------
-            let mut rules = l.rules.iter();
-            if !l.rows.is_empty() {
-                if let Some(&y) = rules.next() {
-                    rule(hdc, left, right, y, p.rule);
-                }
-            }
-            for (box_, row) in l.rows.iter().zip(model.rest()) {
-                let colour = severity_colour(row.severity);
-
+            for (c, section) in l.cards.iter().zip(&model.sections) {
+                // -- header: mark, harness, plan --------------------------------
                 let f = font(scale(13), 600);
                 let old = SelectObject(hdc, f.0.into());
+                let mut tm = TEXTMETRICW::default();
+                let _ = GetTextMetricsW(hdc, &mut tm);
+                let mark = match section.brand {
+                    Some(Brand::Claude) => Some(&state.mark),
+                    Some(Brand::Antigravity) => Some(&state.agy_mark),
+                    None => None,
+                };
+                let mut x = left;
+                if let Some(mark) = mark.filter(|m| !m.is_empty() && state.mark_edge > 0) {
+                    // Centred on the title's own cap height, so the mark and
+                    // the words sit on one optical line at any DPI.
+                    let cy = c.header_baseline - tm.tmAscent / 2;
+                    blit_mark(
+                        hdc,
+                        mark,
+                        state.mark_edge,
+                        left,
+                        cy - state.mark_edge as i32 / 2,
+                        p.bg,
+                    );
+                    x = left + scale(MARK) + scale(9);
+                }
                 SetTextColor(hdc, p.text);
-                text_baseline(
-                    hdc,
-                    &format!("{:.0}%", row.percent),
-                    left,
-                    right,
-                    box_.baseline,
-                    DT_RIGHT,
-                );
+                text_baseline(hdc, &section.title, x, right, c.header_baseline, DT_LEFT);
+                x += text_width(hdc, &section.title);
                 SelectObject(hdc, old);
 
-                let f = font(scale(12), 400);
-                let old = SelectObject(hdc, f.0.into());
-                sub_line(
-                    hdc,
-                    &p,
-                    row,
-                    left,
-                    right,
-                    box_.baseline,
-                    scale(7),
-                    scale(DOT),
-                    scale(1),
-                    colour,
-                );
-                SelectObject(hdc, old);
+                if !section.detail.is_empty() {
+                    let f = font(scale(12), 400);
+                    let old = SelectObject(hdc, f.0.into());
+                    SetTextColor(hdc, p.tertiary);
+                    text_baseline(
+                        hdc,
+                        &format!("  \u{00b7}  {}", section.detail),
+                        x,
+                        right,
+                        c.header_baseline,
+                        DT_LEFT,
+                    );
+                    SelectObject(hdc, old);
+                }
 
-                bar(
-                    hdc,
-                    left,
-                    right,
-                    box_.bar_y,
-                    scale(ROW_BAR_H),
-                    row.percent,
-                    colour,
-                    p.track,
-                );
+                // -- status instead of limits -----------------------------
+                if let Some(baseline) = c.status_baseline {
+                    let text = section.status.as_deref().unwrap_or("No limits reported.");
+                    let f = font(scale(12), 400);
+                    let old = SelectObject(hdc, f.0.into());
+                    SetTextColor(hdc, p.secondary);
+                    text_baseline(hdc, text, left, right, baseline, DT_LEFT);
+                    SelectObject(hdc, old);
+                    continue;
+                }
+
+                // -- every limit, the same row --------------------------------
+                for (box_, row) in c.rows.iter().zip(&section.rows) {
+                    let colour = severity_colour(row.severity);
+
+                    let f = font(scale(13), 600);
+                    let old = SelectObject(hdc, f.0.into());
+                    SetTextColor(hdc, p.text);
+                    text_baseline(
+                        hdc,
+                        &format!("{:.0}%", row.percent),
+                        left,
+                        right,
+                        box_.baseline,
+                        DT_RIGHT,
+                    );
+                    SelectObject(hdc, old);
+
+                    let f = font(scale(12), 400);
+                    let old = SelectObject(hdc, f.0.into());
+                    sub_line(
+                        hdc,
+                        &p,
+                        row,
+                        left,
+                        right,
+                        box_.baseline,
+                        scale(7),
+                        scale(DOT),
+                        scale(1),
+                        colour,
+                    );
+                    SelectObject(hdc, old);
+
+                    bar(
+                        hdc,
+                        left,
+                        right,
+                        box_.bar_y,
+                        scale(ROW_BAR_H),
+                        row.percent,
+                        colour,
+                        p.track,
+                    );
+                }
             }
 
             // -- notes ------------------------------------------------------
             if !l.notes.is_empty() {
-                if let Some(&y) = rules.next() {
-                    rule(hdc, left, right, y, p.rule);
-                }
                 let accent = model
                     .hero()
                     .map(|h| severity_colour(h.severity))
@@ -931,6 +903,7 @@ pub fn render_to_rgba(model: PanelModel, dark: bool, scale: i32) -> Option<(u32,
         let mut s = s.borrow_mut();
         let edge = (MARK * scale).max(8) as u32;
         s.mark = icon::claude_mark(edge);
+        s.agy_mark = icon::agy_mark(edge);
         s.mark_edge = edge;
         s.dark = dark;
         s.model = model;
