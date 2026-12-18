@@ -109,10 +109,22 @@ the app, so every click opens the menu, and **Show usage** opens the panel.
 Claude Code, signed in at least once on this machine. Cota reads the token
 Claude Code already stores and never asks for a credential of its own.
 
+On Windows, if [agy](https://antigravity.google) (Google's Antigravity CLI) is
+signed in too, its model quota gets its own card next to Claude Code's:
+**Gemini**, and **Other models** for the other vendors' models agy offers. agy
+alone works as well.
+
 ## Where the numbers come from
 
 **Limits** come from `GET https://api.anthropic.com/api/oauth/usage` — the same
 endpoint `/usage` reads. It's undocumented and may change without notice.
+
+**agy's quota** comes from `POST
+https://daily-cloudcode-pa.googleapis.com/v1internal:fetchAvailableModels`, the
+call agy itself makes. Also undocumented, and it only answers a client that names
+itself as Antigravity. Each model reports the fraction of its pool left; models
+from one provider share a pool, so Cota shows agy's Gemini pool and one
+"Other models" row for the rest, each at its fullest model.
 
 **Projection** is fitted from Cota's own samples of the reported percentage over
 time, not from counting local tokens. Subscription buckets weight cache reads,
@@ -138,25 +150,35 @@ a poll — no restart.
   "notify": true,
   "userAgent": "claude-code/2.1.236",
   "projection": true,
-  "attribution": true
+  "attribution": true,
+  "agy": true,
+  "agyUserAgent": "antigravity/1.5.20 windows/amd64"
 }
 ```
 
 `pollSeconds` is clamped to 20–900. `userAgent` isn't cosmetic — the endpoint
 rate-limits hard without a `claude-code/...` agent string, and it's here so it
-can be bumped without a rebuild.
+can be bumped without a rebuild. `agyUserAgent` is the same for agy's endpoint,
+which refuses anything that does not look like Antigravity; `agy: false` turns
+agy off.
 
 ## Credentials
 
 Claude Code stores its OAuth token in a plain JSON file at
 `~/.claude/.credentials.json` on Windows and Linux, and in the login Keychain
 (service `Claude Code-credentials`) on macOS. Cota reads whichever applies and sends the
-token only to `api.anthropic.com` — the service that issued it, and the only
-host Cota ever contacts.
+token only to `api.anthropic.com`, the service that issued it.
 
-It doesn't cache the token or refresh OAuth; Claude Code already does that, so
-re-reading the file each poll avoids two processes racing to spend one
-single-use refresh token. `CLAUDE_CONFIG_DIR` is honoured if you've moved that
+agy keeps its Google token in Windows Credential Manager, as the generic
+credential `gemini:antigravity`. Cota reads it and sends it only to
+`daily-cloudcode-pa.googleapis.com`, the Google service agy uses it for. Those
+two are the only hosts Cota contacts.
+
+It doesn't cache either token or refresh OAuth; Claude Code and agy already do
+that, so re-reading each poll avoids two processes racing to spend one refresh
+token. agy renews its token hourly while it runs, so when agy has been closed
+for a while the panel says *agy: sign-in expired — open agy to renew it*
+instead of showing old numbers. `CLAUDE_CONFIG_DIR` is honoured if you've moved that
 directory. TLS goes through the OS trust store, so an intercepting corporate
 proxy works where a bundled root set wouldn't.
 

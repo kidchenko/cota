@@ -36,10 +36,19 @@ pub struct Config {
     /// Attribute the current window's tokens to projects, read from the local
     /// Claude Code transcripts.
     pub attribution: bool,
+    /// Also show agy's (Antigravity CLI) quota when agy is signed in here.
+    pub agy: bool,
+    /// Sent as `User-Agent` to agy's quota endpoint. Not cosmetic either:
+    /// the endpoint answers 403 to any client that does not name itself as
+    /// Antigravity.
+    pub agy_user_agent: String,
 }
 
 /// Matches a recent Claude Code release. See the `user_agent` field note.
 pub const DEFAULT_USER_AGENT: &str = "claude-code/2.1.236";
+
+/// Matches the agy release this was built against. See `agy_user_agent`.
+pub const DEFAULT_AGY_USER_AGENT: &str = "antigravity/1.5.20 windows/amd64";
 
 impl Default for Config {
     fn default() -> Self {
@@ -54,6 +63,8 @@ impl Default for Config {
             user_agent: DEFAULT_USER_AGENT.into(),
             projection: true,
             attribution: true,
+            agy: true,
+            agy_user_agent: DEFAULT_AGY_USER_AGENT.into(),
         }
     }
 }
@@ -94,8 +105,8 @@ impl Config {
         match traykit::config::parse::<Config>(&text).map(Config::sanitised) {
             Ok(c) => {
                 linfo!(
-                    "config loaded: enabled={} poll={}s thresholds={:?} notify={} projection={} attribution={}",
-                    c.enabled, c.poll_seconds, c.thresholds, c.notify, c.projection, c.attribution
+                    "config loaded: enabled={} poll={}s thresholds={:?} notify={} projection={} attribution={} agy={}",
+                    c.enabled, c.poll_seconds, c.thresholds, c.notify, c.projection, c.attribution, c.agy
                 );
                 c
             }
@@ -125,6 +136,9 @@ impl Config {
         self.thresholds.dedup();
         if self.user_agent.trim().is_empty() {
             self.user_agent = DEFAULT_USER_AGENT.into();
+        }
+        if self.agy_user_agent.trim().is_empty() {
+            self.agy_user_agent = DEFAULT_AGY_USER_AGENT.into();
         }
         self
     }

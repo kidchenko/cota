@@ -17,6 +17,7 @@
 //! The pieces every kidchenko tray app shares (log, config folder, single
 //! instance, autostart, theme) come from `traykit`.
 
+mod agy;
 mod app;
 mod art;
 mod burn;

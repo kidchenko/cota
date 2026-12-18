@@ -215,6 +215,54 @@ pub fn claude_mark(edge: u32) -> Vec<u8> {
     out
 }
 
+/// The mark the panel puts beside Antigravity's section: a plain upward
+/// chevron — lift, for a product named after defying gravity. Deliberately not
+/// Google's logo; it only has to tell the two sections apart at a glance.
+pub fn agy_mark(edge: u32) -> Vec<u8> {
+    // A cool blue, the counterweight to the Claude mark's terracotta, and
+    // legible on light and dark alike.
+    const SKY: Rgba = [0x6d as f64, 0x8d as f64, 0xf5 as f64, 255.0];
+
+    let e = edge as f64;
+    // Two strokes meeting at the apex. A chevron's visual weight sits low, at
+    // its feet, so it is centred on its span rather than nudged upwards.
+    let apex = (e * 0.5, e * 0.28);
+    let feet = [(e * 0.10, e * 0.76), (e * 0.90, e * 0.76)];
+    let half_width = (e * 0.10).max(0.9);
+
+    // Distance from p to the segment a-b.
+    let seg = |px: f64, py: f64, a: (f64, f64), b: (f64, f64)| {
+        let (vx, vy) = (b.0 - a.0, b.1 - a.1);
+        let t = (((px - a.0) * vx + (py - a.1) * vy) / (vx * vx + vy * vy)).clamp(0.0, 1.0);
+        (px - (a.0 + t * vx)).hypot(py - (a.1 + t * vy))
+    };
+
+    let mut out = vec![0u8; (edge * edge * 4) as usize];
+    let samples = (SS * SS) as f64;
+    for y in 0..edge {
+        for x in 0..edge {
+            let mut covered = 0.0;
+            for sy in 0..SS {
+                for sx in 0..SS {
+                    let px = x as f64 + (sx as f64 + 0.5) / SS as f64;
+                    let py = y as f64 + (sy as f64 + 0.5) / SS as f64;
+                    if feet.iter().any(|&f| seg(px, py, apex, f) <= half_width) {
+                        covered += 1.0;
+                    }
+                }
+            }
+            if covered > 0.0 {
+                let i = ((y * edge + x) * 4) as usize;
+                out[i] = SKY[0] as u8;
+                out[i + 1] = SKY[1] as u8;
+                out[i + 2] = SKY[2] as u8;
+                out[i + 3] = (255.0 * covered / samples).round().clamp(0.0, 255.0) as u8;
+            }
+        }
+    }
+    out
+}
+
 /// Position around the ring as 0.0..1.0, starting at twelve o'clock and going
 /// clockwise — the direction every dial the user has ever read goes.
 fn angle_fraction(dx: f64, dy: f64) -> f64 {

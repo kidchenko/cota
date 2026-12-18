@@ -66,7 +66,7 @@ impl Severity {
     /// the percentage alone would throw away the only signal that knows about
     /// limits we cannot see. Taking the max means a new grading scheme can
     /// only ever make us more cautious, never less.
-    fn effective(reported: Option<Self>, percent: f64) -> Self {
+    pub(crate) fn effective(reported: Option<Self>, percent: f64) -> Self {
         let derived = Self::from_percent(percent);
         match reported {
             Some(r) => r.max(derived),
@@ -85,6 +85,14 @@ pub struct Limit {
     pub resets_at: Option<u64>,
     /// The server's own mark for "this is the constraint currently binding".
     pub is_active: bool,
+    pub source: Source,
+}
+
+/// Which tool a limit belongs to. The panel gives each its own section.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Source {
+    Claude,
+    Agy,
 }
 
 /// The pay-as-you-go pool that some plans can draw on past the cap. Shown
@@ -104,6 +112,9 @@ pub struct Snapshot {
     pub limits: Vec<Limit>,
     pub extra: Option<Extra>,
     pub fetched_at: u64,
+    /// agy is signed in here but could not be read this poll — its sign-in
+    /// lapsed, say. Shown in agy's section without failing the whole reading.
+    pub agy_error: Option<String>,
 }
 
 impl Snapshot {
@@ -232,14 +243,56 @@ struct RawExtra {
 // Fetch
 // ---------------------------------------------------------------------------
 
+/// Claude's limits, with agy's folded in when agy is signed in on this machine.
+///
+/// agy can only ever add to a reading, never fail it: its trouble becomes a
+/// note in the panel. The one exception runs the other way — when Claude Code
+/// is not signed in at all, agy's limits are shown on their own rather than
+/// hidden behind "not signed in". Any other Claude error still wins, because
+/// the poller's rate-limit backoff and offline retry key off it, and an agy
+/// reading papering over a 429 would have Cota hammering Anthropic.
 pub fn fetch(cfg: &Config) -> Result<Snapshot, FetchError> {
-    let creds = creds::load().map_err(FetchError::Creds)?;
-    let url = std::env::var("COTA_USAGE_URL").unwrap_or_else(|_| USAGE_URL.into());
+    let claude = fetch_claude(cfg);
+    let agy = crate::agy::fetch(cfg);
 
-    // The provider has to be named explicitly: ureq's default is rustls even
-    // when rustls is not compiled in, and the mismatch is a runtime panic
-    // rather than a build error.
-    let agent: ureq::Agent = ureq::Agent::config_builder()
+    match (claude, agy) {
+        (Ok(mut snap), agy) => {
+            match agy {
+                Some(Ok(limits)) => {
+                    snap.limits.extend(limits);
+                    snap.limits.sort_by(|a, b| b.percent.total_cmp(&a.percent));
+                }
+                Some(Err(e)) => {
+                    lwarn!("agy: {}", e.detail());
+                    snap.agy_error = Some(e.to_string());
+                }
+                None => {}
+            }
+            Ok(snap)
+        }
+        (Err(FetchError::Creds(CredsError::NotSignedIn)), Some(Ok(limits)))
+            if !limits.is_empty() =>
+        {
+            let mut limits = limits;
+            limits.sort_by(|a, b| b.percent.total_cmp(&a.percent));
+            Ok(Snapshot {
+                limits,
+                extra: None,
+                fetched_at: crate::util::now_unix(),
+                agy_error: None,
+            })
+        }
+        (Err(e), _) => Err(e),
+    }
+}
+
+/// The HTTP client both sources share.
+///
+/// The provider has to be named explicitly: ureq's default is rustls even
+/// when rustls is not compiled in, and the mismatch is a runtime panic
+/// rather than a build error.
+pub(crate) fn http_agent() -> ureq::Agent {
+    ureq::Agent::config_builder()
         .timeout_global(Some(TIMEOUT))
         .tls_config(
             ureq::tls::TlsConfig::builder()
@@ -251,9 +304,14 @@ pub fn fetch(cfg: &Config) -> Result<Snapshot, FetchError> {
                 .build(),
         )
         .build()
-        .into();
+        .into()
+}
 
-    let response = agent
+fn fetch_claude(cfg: &Config) -> Result<Snapshot, FetchError> {
+    let creds = creds::load().map_err(FetchError::Creds)?;
+    let url = std::env::var("COTA_USAGE_URL").unwrap_or_else(|_| USAGE_URL.into());
+
+    let response = http_agent()
         .get(&url)
         .header("Authorization", &format!("Bearer {}", creds.access_token))
         // Not cosmetic. Without a claude-code agent string the endpoint
@@ -320,6 +378,7 @@ pub fn parse(body: &str) -> Result<Snapshot, FetchError> {
         limits,
         extra: raw.extra_usage.and_then(convert_extra),
         fetched_at: crate::util::now_unix(),
+        agy_error: None,
     })
 }
 
@@ -343,6 +402,7 @@ fn convert_limit(r: RawLimit) -> Option<Limit> {
         ),
         resets_at: r.resets_at.as_deref().and_then(timefmt::parse_rfc3339),
         is_active: r.is_active.unwrap_or(false),
+        source: Source::Claude,
     })
 }
 
@@ -355,6 +415,7 @@ fn convert_window(label: &str, w: Option<RawWindow>) -> Option<Limit> {
         severity: Severity::effective(None, percent),
         resets_at: w.resets_at.as_deref().and_then(timefmt::parse_rfc3339),
         is_active: false,
+        source: Source::Claude,
     })
 }
 
