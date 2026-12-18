@@ -227,8 +227,34 @@ pub fn agy_mark(edge: u32) -> Vec<u8> {
     // Two strokes meeting at the apex. A chevron's visual weight sits low, at
     // its feet, so it is centred on its span rather than nudged upwards.
     let apex = (e * 0.5, e * 0.28);
-    let feet = [(e * 0.10, e * 0.76), (e * 0.90, e * 0.76)];
-    let half_width = (e * 0.10).max(0.9);
+    let strokes = [((e * 0.10, e * 0.76), apex), (apex, (e * 0.90, e * 0.76))];
+    stroked(edge, SKY, &strokes)
+}
+
+/// The mark beside Codex's section: a terminal prompt, `>_`, for the one
+/// harness of the three that is only ever a command line. Not OpenAI's logo,
+/// for the same reason the chevron is not Google's.
+pub fn codex_mark(edge: u32) -> Vec<u8> {
+    // Violet, the third corner from the Claude mark's terracotta and agy's
+    // blue, and clear of the bars' green, amber and red.
+    const VIOLET: Rgba = [0xa9 as f64, 0x8b as f64, 0xf0 as f64, 255.0];
+
+    let e = edge as f64;
+    let tip = (e * 0.44, e * 0.50);
+    let strokes = [
+        ((e * 0.12, e * 0.22), tip),
+        (tip, (e * 0.12, e * 0.78)),
+        ((e * 0.56, e * 0.78), (e * 0.90, e * 0.78)),
+    ];
+    stroked(edge, VIOLET, &strokes)
+}
+
+/// Round-capped strokes, supersampled. What the line marks share.
+/// A line from one point to another, in pixels.
+type Segment = ((f64, f64), (f64, f64));
+
+fn stroked(edge: u32, colour: Rgba, strokes: &[Segment]) -> Vec<u8> {
+    let half_width = (edge as f64 * 0.10).max(0.9);
 
     // Distance from p to the segment a-b.
     let seg = |px: f64, py: f64, a: (f64, f64), b: (f64, f64)| {
@@ -246,16 +272,19 @@ pub fn agy_mark(edge: u32) -> Vec<u8> {
                 for sx in 0..SS {
                     let px = x as f64 + (sx as f64 + 0.5) / SS as f64;
                     let py = y as f64 + (sy as f64 + 0.5) / SS as f64;
-                    if feet.iter().any(|&f| seg(px, py, apex, f) <= half_width) {
+                    if strokes
+                        .iter()
+                        .any(|&(a, b)| seg(px, py, a, b) <= half_width)
+                    {
                         covered += 1.0;
                     }
                 }
             }
             if covered > 0.0 {
                 let i = ((y * edge + x) * 4) as usize;
-                out[i] = SKY[0] as u8;
-                out[i + 1] = SKY[1] as u8;
-                out[i + 2] = SKY[2] as u8;
+                out[i] = colour[0] as u8;
+                out[i + 1] = colour[1] as u8;
+                out[i + 2] = colour[2] as u8;
                 out[i + 3] = (255.0 * covered / samples).round().clamp(0.0, 255.0) as u8;
             }
         }

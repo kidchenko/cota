@@ -114,6 +114,10 @@ signed in too, its model quota gets its own card next to Claude Code's:
 **Gemini**, and **Other models** for the other vendors' models agy offers. agy
 alone works as well.
 
+If [Codex](https://github.com/openai/codex) has run here, signed in with
+ChatGPT, its **Session** (5h) and **Weekly** windows get a card too, on every
+platform.
+
 ## Where the numbers come from
 
 **Limits** come from `GET https://api.anthropic.com/api/oauth/usage` — the same
@@ -125,6 +129,13 @@ call agy itself makes. Also undocumented, and it only answers a client that name
 itself as Antigravity. Each model reports the fraction of its pool left; models
 from one provider share a pool, so Cota shows agy's Gemini pool and one
 "Other models" row for the rest, each at its fullest model.
+
+**Codex's limits** come from Codex itself, with no request at all: the server
+reports both windows on every turn, and Codex writes that report into its session
+log under `~/.codex/sessions` (`CODEX_HOME` is honoured). Cota reads the newest
+one from the end. The numbers are as of Codex's last turn, so the card says how
+old they are once that is more than a few minutes, and a window whose reset time
+has passed shows as empty.
 
 **Projection** is fitted from Cota's own samples of the reported percentage over
 time, not from counting local tokens. Subscription buckets weight cache reads,
@@ -152,7 +163,8 @@ a poll — no restart.
   "projection": true,
   "attribution": true,
   "agy": true,
-  "agyUserAgent": "antigravity/1.5.20 windows/amd64"
+  "agyUserAgent": "antigravity/1.5.20 windows/amd64",
+  "codex": true
 }
 ```
 
@@ -160,7 +172,7 @@ a poll — no restart.
 rate-limits hard without a `claude-code/...` agent string, and it's here so it
 can be bumped without a rebuild. `agyUserAgent` is the same for agy's endpoint,
 which refuses anything that does not look like Antigravity; `agy: false` turns
-agy off.
+agy off, and `codex: false` does the same for Codex.
 
 ## Credentials
 

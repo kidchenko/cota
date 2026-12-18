@@ -19,6 +19,7 @@ use crate::icon::{self, Face};
 use crate::panel::{Brand, Panel, PanelModel, PanelRow, PanelSection};
 use crate::poller::{Poller, Report, SharedConfig};
 use crate::state::Projection;
+use crate::usage::CodexMeta;
 use crate::usage::Source;
 use crate::{art, creds, notify, timefmt, util};
 use traykit::{autostart, theme};
@@ -259,10 +260,15 @@ impl App {
                 .iter()
                 .filter(|l| l.source == source)
                 .map(|l| PanelRow {
-                    // agy's labels carry an "agy " prefix so its toasts and
-                    // state keys cannot collide with Claude Code's; under the
-                    // Antigravity header it is just noise.
-                    label: l.label.strip_prefix("agy ").unwrap_or(&l.label).into(),
+                    // agy's and Codex's labels carry a prefix so their toasts
+                    // and state keys cannot collide with Claude Code's; under
+                    // their own header it is just noise.
+                    label: l
+                        .label
+                        .strip_prefix("agy ")
+                        .or_else(|| l.label.strip_prefix("Codex "))
+                        .unwrap_or(&l.label)
+                        .into(),
                     percent: l.percent,
                     severity: l.severity,
                     resets: format!("resets {}", timefmt::until(l.resets_at, now)),
@@ -287,6 +293,16 @@ impl App {
                 detail: "agy".into(),
                 rows: agy_rows,
                 status: snap.agy_error.clone(),
+            });
+        }
+        let codex_rows = rows_from(Source::Codex);
+        if !codex_rows.is_empty() || snap.codex_error.is_some() {
+            sections.push(PanelSection {
+                brand: Some(Brand::Codex),
+                title: "Codex".into(),
+                detail: codex_detail(snap.codex.as_ref(), now),
+                rows: codex_rows,
+                status: snap.codex_error.clone(),
             });
         }
 
@@ -664,4 +680,30 @@ fn forward_tray_events(proxy: &EventLoopProxy<UserEvent>) {
             let _ = proxy.send_event(UserEvent::TogglePanel);
         }
     }));
+}
+
+/// "Plus", and how old the reading is once that matters. Codex's numbers come
+/// from its own log, written on each turn, so after a quiet afternoon they are
+/// the afternoon's numbers; the card says so rather than passing them off as
+/// live.
+fn codex_detail(meta: Option<&CodexMeta>, now: u64) -> String {
+    let Some(meta) = meta else {
+        return "codex".into();
+    };
+    let plan = meta.plan.as_deref().map(titlecase).unwrap_or_default();
+    let age = now.saturating_sub(meta.as_of);
+    let stale = (age >= 10 * 60).then(|| format!("{} ago", timefmt::humanize(age)));
+    match (plan.is_empty(), stale) {
+        (false, Some(s)) => format!("{plan} \u{00b7} {s}"),
+        (false, None) => plan,
+        (true, Some(s)) => s,
+        (true, None) => "codex".into(),
+    }
+}
+
+fn titlecase(s: &str) -> String {
+    let mut c = s.chars();
+    c.next()
+        .map(|f| f.to_uppercase().collect::<String>() + c.as_str())
+        .unwrap_or_default()
 }

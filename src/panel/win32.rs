@@ -74,6 +74,7 @@ struct PanelState {
     /// The Claude and Antigravity marks, at the size the headers draw them.
     mark: Vec<u8>,
     agy_mark: Vec<u8>,
+    codex_mark: Vec<u8>,
     mark_edge: u32,
     /// Set by `--preview-panel`. Suppresses dismiss-on-deactivate, because the
     /// point of the preview is to hold the panel on screen long enough to look
@@ -93,6 +94,7 @@ thread_local! {
         dark: true,
         mark: Vec::new(),
         agy_mark: Vec::new(),
+        codex_mark: Vec::new(),
         mark_edge: 0,
         pinned: false,
         hidden_at: None,
@@ -247,6 +249,7 @@ impl Panel {
                 if s.mark_edge != mark_edge {
                     s.mark = icon::claude_mark(mark_edge);
                     s.agy_mark = icon::agy_mark(mark_edge);
+                    s.codex_mark = icon::codex_mark(mark_edge);
                     s.mark_edge = mark_edge;
                 }
                 s.dark = dark;
@@ -509,6 +512,7 @@ fn draw(hdc: HDC, rc: RECT) {
                 let mark = match section.brand {
                     Some(Brand::Claude) => Some(&state.mark),
                     Some(Brand::Antigravity) => Some(&state.agy_mark),
+                    Some(Brand::Codex) => Some(&state.codex_mark),
                     None => None,
                 };
                 let mut x = left;
@@ -904,6 +908,7 @@ pub fn render_to_rgba(model: PanelModel, dark: bool, scale: i32) -> Option<(u32,
         let edge = (MARK * scale).max(8) as u32;
         s.mark = icon::claude_mark(edge);
         s.agy_mark = icon::agy_mark(edge);
+        s.codex_mark = icon::codex_mark(edge);
         s.mark_edge = edge;
         s.dark = dark;
         s.model = model;

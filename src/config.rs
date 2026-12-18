@@ -42,6 +42,8 @@ pub struct Config {
     /// the endpoint answers 403 to any client that does not name itself as
     /// Antigravity.
     pub agy_user_agent: String,
+    /// Also show Codex CLI's limits, read from its own session log.
+    pub codex: bool,
 }
 
 /// Matches a recent Claude Code release. See the `user_agent` field note.
@@ -65,6 +67,7 @@ impl Default for Config {
             attribution: true,
             agy: true,
             agy_user_agent: DEFAULT_AGY_USER_AGENT.into(),
+            codex: true,
         }
     }
 }
@@ -105,8 +108,8 @@ impl Config {
         match traykit::config::parse::<Config>(&text).map(Config::sanitised) {
             Ok(c) => {
                 linfo!(
-                    "config loaded: enabled={} poll={}s thresholds={:?} notify={} projection={} attribution={} agy={}",
-                    c.enabled, c.poll_seconds, c.thresholds, c.notify, c.projection, c.attribution, c.agy
+                    "config loaded: enabled={} poll={}s thresholds={:?} notify={} projection={} attribution={} agy={} codex={}",
+                    c.enabled, c.poll_seconds, c.thresholds, c.notify, c.projection, c.attribution, c.agy, c.codex
                 );
                 c
             }

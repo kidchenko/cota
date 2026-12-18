@@ -148,6 +148,7 @@ pub struct PanelRow {
 pub enum Brand {
     Claude,
     Antigravity,
+    Codex,
 }
 
 /// One harness's limits — Claude Code's, agy's — drawn as one card.
@@ -389,6 +390,16 @@ pub fn sample_model() -> PanelModel {
                         "resets in 5h 01m",
                         false,
                     ),
+                ],
+                status: None,
+            },
+            PanelSection {
+                brand: Some(Brand::Codex),
+                title: "Codex".into(),
+                detail: "Plus".into(),
+                rows: vec![
+                    row("Session", 62.0, Severity::Normal, "resets in 2h 10m", false),
+                    row("Weekly", 41.0, Severity::Normal, "resets in 6d 01h", false),
                 ],
                 status: None,
             },

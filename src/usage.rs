@@ -93,6 +93,7 @@ pub struct Limit {
 pub enum Source {
     Claude,
     Agy,
+    Codex,
 }
 
 /// The pay-as-you-go pool that some plans can draw on past the cap. Shown
@@ -115,6 +116,19 @@ pub struct Snapshot {
     /// agy is signed in here but could not be read this poll — its sign-in
     /// lapsed, say. Shown in agy's section without failing the whole reading.
     pub agy_error: Option<String>,
+    /// Codex's plan and how old its reading is. Codex's limits come from its
+    /// own session log, so unlike the others they can be hours old.
+    pub codex: Option<CodexMeta>,
+    /// Codex has run here but its log could not be read this poll.
+    pub codex_error: Option<String>,
+}
+
+#[derive(Clone, Debug)]
+pub struct CodexMeta {
+    /// "plus", "pro", … as Codex records it.
+    pub plan: Option<String>,
+    /// When Codex wrote the reading, epoch seconds.
+    pub as_of: u64,
 }
 
 impl Snapshot {
@@ -243,47 +257,60 @@ struct RawExtra {
 // Fetch
 // ---------------------------------------------------------------------------
 
-/// Claude's limits, with agy's folded in when agy is signed in on this machine.
+/// Claude's limits, with agy's and Codex's folded in when they are on this
+/// machine.
 ///
-/// agy can only ever add to a reading, never fail it: its trouble becomes a
-/// note in the panel. The one exception runs the other way — when Claude Code
-/// is not signed in at all, agy's limits are shown on their own rather than
-/// hidden behind "not signed in". Any other Claude error still wins, because
-/// the poller's rate-limit backoff and offline retry key off it, and an agy
-/// reading papering over a 429 would have Cota hammering Anthropic.
+/// The others can only ever add to a reading, never fail it: their trouble
+/// becomes a note in their own card. The one exception runs the other way —
+/// when Claude Code is not signed in at all, theirs are shown on their own
+/// rather than hidden behind "not signed in". Any other Claude error still
+/// wins, because the poller's rate-limit backoff and offline retry key off it,
+/// and another tool's reading papering over a 429 would have Cota hammering
+/// Anthropic.
 pub fn fetch(cfg: &Config) -> Result<Snapshot, FetchError> {
     let claude = fetch_claude(cfg);
     let agy = crate::agy::fetch(cfg);
+    let codex = crate::codex::fetch(cfg);
 
-    match (claude, agy) {
-        (Ok(mut snap), agy) => {
-            match agy {
-                Some(Ok(limits)) => {
-                    snap.limits.extend(limits);
-                    snap.limits.sort_by(|a, b| b.percent.total_cmp(&a.percent));
-                }
-                Some(Err(e)) => {
-                    lwarn!("agy: {}", e.detail());
-                    snap.agy_error = Some(e.to_string());
-                }
-                None => {}
-            }
-            Ok(snap)
+    let others_have_limits = matches!(&agy, Some(Ok(l)) if !l.is_empty())
+        || matches!(&codex, Some(Ok(r)) if !r.limits.is_empty());
+    let mut snap = match claude {
+        Ok(snap) => snap,
+        Err(FetchError::Creds(CredsError::NotSignedIn)) if others_have_limits => Snapshot {
+            limits: Vec::new(),
+            extra: None,
+            fetched_at: crate::util::now_unix(),
+            agy_error: None,
+            codex: None,
+            codex_error: None,
+        },
+        Err(e) => return Err(e),
+    };
+
+    match agy {
+        Some(Ok(limits)) => snap.limits.extend(limits),
+        Some(Err(e)) => {
+            lwarn!("agy: {}", e.detail());
+            snap.agy_error = Some(e.to_string());
         }
-        (Err(FetchError::Creds(CredsError::NotSignedIn)), Some(Ok(limits)))
-            if !limits.is_empty() =>
-        {
-            let mut limits = limits;
-            limits.sort_by(|a, b| b.percent.total_cmp(&a.percent));
-            Ok(Snapshot {
-                limits,
-                extra: None,
-                fetched_at: crate::util::now_unix(),
-                agy_error: None,
-            })
-        }
-        (Err(e), _) => Err(e),
+        None => {}
     }
+    match codex {
+        Some(Ok(r)) => {
+            snap.limits.extend(r.limits);
+            snap.codex = Some(CodexMeta {
+                plan: r.plan,
+                as_of: r.as_of,
+            });
+        }
+        Some(Err(e)) => {
+            lwarn!("codex: {}", e.detail());
+            snap.codex_error = Some(e.to_string());
+        }
+        None => {}
+    }
+    snap.limits.sort_by(|a, b| b.percent.total_cmp(&a.percent));
+    Ok(snap)
 }
 
 /// The HTTP client both sources share.
@@ -379,6 +406,8 @@ pub fn parse(body: &str) -> Result<Snapshot, FetchError> {
         extra: raw.extra_usage.and_then(convert_extra),
         fetched_at: crate::util::now_unix(),
         agy_error: None,
+        codex: None,
+        codex_error: None,
     })
 }
 

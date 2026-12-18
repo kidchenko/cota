@@ -21,6 +21,7 @@ mod agy;
 mod app;
 mod art;
 mod burn;
+mod codex;
 mod config;
 mod creds;
 mod icon;

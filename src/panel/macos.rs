@@ -564,6 +564,7 @@ fn draw_mark(brand: Brand, pixel_scale: f64, x: f64, top: f64) {
     let rgba = match brand {
         Brand::Claude => icon::claude_mark(px),
         Brand::Antigravity => icon::agy_mark(px),
+        Brand::Codex => icon::codex_mark(px),
     };
     let Some(rep) = rep_from_rgba(&rgba, px, px) else {
         return;
@@ -571,12 +572,20 @@ fn draw_mark(brand: Brand, pixel_scale: f64, x: f64, top: f64) {
     let img = NSImage::initWithSize(NSImage::alloc(), NSSize::new(MARK as f64, MARK as f64));
     img.addRepresentation(&rep);
     let dst = NSRect::new(NSPoint::new(x, top), NSSize::new(MARK as f64, MARK as f64));
-    img.drawInRect_fromRect_operation_fraction(
-        dst,
-        NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(0.0, 0.0)),
-        NSCompositingOperation::SourceOver,
-        1.0,
-    );
+    // The view is flipped, and plain drawInRect draws an image upside down in
+    // a flipped view. The Claude mark hid that by being near-symmetric; agy's
+    // chevron pointed down and Codex's prompt stood on its head.
+    // SAFETY: no hints dictionary, and the image outlives the call.
+    unsafe {
+        img.drawInRect_fromRect_operation_fraction_respectFlipped_hints(
+            dst,
+            NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(0.0, 0.0)),
+            NSCompositingOperation::SourceOver,
+            1.0,
+            true,
+            None,
+        );
+    }
 }
 
 // ---------------------------------------------------------------------------

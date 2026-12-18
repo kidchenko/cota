@@ -520,6 +520,7 @@ fn draw_mark(cr: &cairo::Context, brand: Brand, scale: i32, x: f64, top: f64) {
     let rgba = match brand {
         Brand::Claude => icon::claude_mark(px),
         Brand::Antigravity => icon::agy_mark(px),
+        Brand::Codex => icon::codex_mark(px),
     };
     let Some(surface) = surface_from_rgba(&rgba, px, px) else {
         return;
